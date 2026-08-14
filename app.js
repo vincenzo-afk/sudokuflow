@@ -439,6 +439,7 @@
             state.timer = snapshot.timer;
 
             renderBoard();
+            reapplyErrorHighlight();
             updateStats();
             updateUndoRedoButtons();
             playSound('tap');
@@ -456,6 +457,7 @@
             state.timer = snapshot.timer;
 
             renderBoard();
+            reapplyErrorHighlight();
             updateStats();
             updateUndoRedoButtons();
             playSound('tap');
@@ -515,13 +517,17 @@
     }
 
     function updateTimerDisplay() {
+        const timerEl = document.getElementById('timer-display');
+        if (!timerEl) return;
+
         const minutes = Math.floor(Math.abs(state.timer) / 60);
         const seconds = Math.abs(state.timer) % 60;
         let display = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
         if (state.gameMode === 'timed') {
             display = '⏱ ' + display;
         }
-        document.getElementById('timer-display').textContent = display;
+        timerEl.textContent = display;
+        timerEl.style.display = settings.showTimer ? '' : 'none';
     }
 
     // === STATS TRACKER ===
@@ -838,8 +844,9 @@
             unlockAchievement('zen_master');
         }
 
-        // Speed demon
-        if (state.timer < 180 && !achievements.speed_demon) {
+        // Speed demon (use elapsed time — in timed mode the timer counts down)
+        const elapsed = state.gameMode === 'timed' ? (600 - state.timer) : state.timer;
+        if (elapsed < 180 && !achievements.speed_demon) {
             unlockAchievement('speed_demon');
         }
 
@@ -1011,21 +1018,28 @@
             }
 
             // Check if correct
-            if (settings.mistakeMode === 'immediate' && settings.autoCheck) {
-                if (num !== state.solution[index]) {
-                    state.mistakes++;
+            // Conflict highlighting in all mistake modes (except when checking is off)
+            if (settings.autoCheck) {
+                const conflicting = getConflictingCells();
+                if (conflicting.includes(index)) {
                     showError(index);
                     playSound('error');
+
+                    if (settings.mistakeMode === 'immediate' && num !== state.solution[index]) {
+                        state.mistakes++;
+                    }
 
                     // Check hardcore game over
                     if (state.gameMode === 'hardcore' && state.mistakes >= 3) {
                         gameOver('You made 3 mistakes in Hardcore mode.');
                         return;
                     }
-                } else {
+                } else if (settings.mistakeMode === 'immediate') {
                     if (settings.animations) {
                         animateCellComplete(index);
                     }
+                    playSound('tap');
+                } else {
                     playSound('tap');
                 }
             } else {
@@ -1039,6 +1053,8 @@
         }
 
         renderBoard();
+        reapplyErrorHighlight();
+
         updateStats();
         saveGame();
     }
@@ -1107,17 +1123,18 @@
         // Save to archive
         saveCompletedGame();
 
-        // Update best time
-        updateBestTime(state.difficulty, state.timer);
+        // Update best time (use elapsed time, not the raw countdown value in timed mode)
+        const elapsed = state.gameMode === 'timed' ? (600 - state.timer) : state.timer;
+        updateBestTime(state.difficulty, elapsed);
 
         // Update stats
         incrementStat('totalCompleted');
         incrementStat(state.difficulty + 'Completed');
 
-        // Leaderboard: add to all-time
+        // Leaderboard: add to all-time (use elapsed time for timed mode)
         addToLeaderboard('all-time', {
             name: settings.playerName || 'Anonymous',
-            time: state.timer,
+            time: elapsed,
             mistakes: state.mistakes,
             hints: state.hintsUsed,
             difficulty: state.difficulty,
@@ -1214,6 +1231,10 @@
 
     // === KEYBOARD CONTROLLER ===
     function handleKeyPress(e) {
+        // Don't hijack keyboard input when the user is typing in a form field
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'textarea' || e.target.isContentEditable) return;
+
         // Number keys
         if (e.key >= '1' && e.key <= '9') {
             setCellValue(parseInt(e.key, 10));
@@ -1524,6 +1545,27 @@
         }
     }
 
+    // Returns non-fixed cells whose value conflicts with a related cell
+    function reapplyErrorHighlight() {
+        if (!settings.autoCheck) return;
+        const cells = document.querySelectorAll('.sudoku-cell');
+        getConflictingCells().forEach(i => {
+            cells[i].classList.add('error');
+        });
+    }
+
+    function getConflictingCells() {
+        const conflicting = [];
+        for (let i = 0; i < 81; i++) {
+            if (state.fixed[i] || state.board[i] === 0) continue;
+            const related = getRelatedCells(i);
+            if (related.some(r => state.board[r] === state.board[i])) {
+                conflicting.push(i);
+            }
+        }
+        return conflicting;
+    }
+
     // === HINT SYSTEM ===
     function showHint() {
         if (!state.gameActive || state.isPaused) return;
@@ -1737,7 +1779,7 @@
         }
 
         list.innerHTML = archive.map((game, index) => {
-            const timeStr = `${Math.floor(game.time / 60)}:${(game.time % 60).toString().padStart(2, '0')}`;
+            const timeStr = `${Math.floor(game.time / 60).toString().padStart(2, '0')}:${(game.time % 60).toString().padStart(2, '0')}`;
             return `
             <div class="archive-item">
                 <div class="archive-info">
@@ -1766,7 +1808,7 @@
             <div class="leaderboard-entry">
                 <span class="rank-badge">#${index + 1}</span>
                 <span>${entry.name || 'Anonymous'}</span>
-                <span>${Math.floor(entry.time / 60)}:${(entry.time % 60).toString().padStart(2, '0')}</span>
+                <span>${Math.floor(entry.time / 60).toString().padStart(2, '0')}:${(entry.time % 60).toString().padStart(2, '0')}</span>
             </div>
         `).join('');
     }
@@ -1889,6 +1931,9 @@
 
         // Update sound button
         document.getElementById('sound-toggle').textContent = settings.sound ? '🔊' : '🔇';
+
+        // Apply timer visibility after settings load
+        updateTimerDisplay();
     }
 
     function saveSettings() {
@@ -1917,6 +1962,9 @@
 
         // Update sound button
         document.getElementById('sound-toggle').textContent = settings.sound ? '🔊' : '🔇';
+
+        // Refresh highlights if number/row-col-box highlighting changed
+        renderBoard();
     }
 
     // === MODAL HELPERS ===

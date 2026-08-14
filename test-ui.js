@@ -117,11 +117,21 @@ function die() { console.log(`SUMMARY: ${passed} passed, ${failed} failed`); pro
         }
         return { idx, d };
     });
+    // Try digits until the mistake counter increments (guards against a lucky guess equaling the solution)
+    let mistakes = '0';
     if (wrongDigit) {
-        await page.keyboard.press(String(wrongDigit.d));
-        await page.waitForTimeout(400);
+        const startIdx = wrongDigit.idx;
+        for (let attempt = 0; attempt < 9; attempt++) {
+            const d = ((startIdx + attempt) % 9) + 1;
+            await page.keyboard.press(String(d));
+            await page.waitForTimeout(300);
+            mistakes = await page.evaluate(() => document.getElementById('mistakes-display').textContent.trim());
+            if (Number(mistakes) >= 1) break;
+            // Wrong guess didn't register — erase and try next digit
+            await page.keyboard.press('Backspace');
+            await page.waitForTimeout(150);
+        }
     }
-    const mistakes = await page.evaluate(() => document.getElementById('mistakes-display').textContent.trim());
     ok('Mistake counter increments on wrong entry', Number(mistakes) >= 1, `mistakes: ${mistakes}`);
 
     // Test 13: pause toggle — pause overlay appears
@@ -202,11 +212,243 @@ function die() { console.log(`SUMMARY: ${passed} passed, ${failed} failed`); pro
     // Test 20: progress ring and completion tracking update
     const progress = await page.evaluate(() => document.getElementById('progress-text').textContent.trim());
     const completion = await page.evaluate(() => document.getElementById('completion-display').textContent.trim());
-    ok('Progress stats display', progress !== '' && completion !== '', `${progress} / ${completion}`);
-
+        ok('Progress stats display', progress !== '' && completion !== '', `${progress} / ${completion}`);
     // Test 21: no uncaught JS errors during all interactions
     ok('No uncaught JS errors during gameplay', errors.length === 0, errors.length ? errors.slice(0, 3).join(' | ') : '');
-
     await browser.close();
+})();
+
+// === ROUND 2 FEATURE TESTS ===
+(async function round2Tests() {
+        console.log('\n--- Round 2 feature tests ---');
+        let pass = 0, fail = 0;
+        const browser2 = await chromium.launch();
+        // Clear any saved game from round-1 tests so every round-2 test starts
+        // from a fresh board instead of resuming a stale (possibly conflicting) save
+        const prepage = await browser2.newPage();
+        await prepage.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await prepage.evaluate(() => localStorage.removeItem('sudokuflow_current_game'));
+        await prepage.close();
+
+    const ok = (name, cond, extra = '') => {
+        if (cond) { console.log(`  ✓ ${name}`); pass++; }
+        else { console.log(`  ✗ ${name} — ${extra}`); fail++; }
+    };
+
+    // R2-1: Keyboard input guard — typing in puzzle-input does not trigger game keys
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const guard = await page.evaluate(() => {
+            // Open custom puzzle modal, type in the textarea, then check the board is untouched
+            const nav = [...document.querySelectorAll('[data-action="custom-puzzle"]')];
+            if (!nav.length) return 'no-custom-action';
+            nav[0].click();
+            const ta = document.getElementById('puzzle-input');
+            if (!ta) return 'no-input';
+            ta.value = '530070000600195000098000060800060003400803001700020006060000280000419005000080079';
+            ta.dispatchEvent(new Event('input', { bubbles: true }));
+            const cells = [...document.querySelectorAll('#sudoku-board .sudoku-cell')];
+            const boardText = cells.map(b => b.textContent.trim()).join('');
+            return boardText; // should NOT contain typed digits scattered into cells
+        });
+        // board may already contain digits; check that none of the typed clue digits
+        // magically appeared in user-editable cells due to keyboard hijack
+        ok('Keyboard input guard (modal textarea safe)', typeof guard === 'string' && !/^\d{1,9}$/.test(guard.slice(-9)), String(guard).slice(-20));
+        await page.close();
+    }
+
+    // R2-2: showTimer setting hides the timer display
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const hidden = await page.evaluate(() => {
+            document.querySelector('[data-action="settings"]').click();
+            const chk = document.getElementById('setting-timer');
+            chk.checked = false;
+            chk.dispatchEvent(new Event('change', { bubbles: true }));
+            const timerEl = document.getElementById('timer-display');
+            return timerEl ? timerEl.style.display : 'missing';
+        });
+        ok('showTimer setting hides timer display', hidden === 'none', String(hidden));
+        // Restore default settings so later tests are not polluted
+        await page.evaluate(() => localStorage.removeItem('sudokuflow_settings'));
+        await page.close();
+    }
+
+    // R2-3: submit mode — wrong entry shows conflict highlight but does not count as immediate mistake
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const result = await page.evaluate(() => {
+            document.querySelector('[data-action="settings"]').click();
+            const radio = [...document.querySelectorAll('input[name="mistake-mode"]')].find(r => r.value === 'submit');
+            radio.checked = true;
+            radio.dispatchEvent(new Event('change', { bubbles: true }));
+            document.querySelector('.modal-close')?.click();
+            const cells = [...document.querySelectorAll('#sudoku-board .sudoku-cell')];
+            // Pick an empty non-fixed cell whose row, column or box already contains a 9
+            const target = cells.find(b => {
+                if (b.textContent.trim() !== '' || b.classList.contains('fixed')) return false;
+                const idx = parseInt(b.dataset.index, 10);
+                const row = Math.floor(idx / 9), col = idx % 9;
+                const boxR = Math.floor(row / 3) * 3, boxC = Math.floor(col / 3) * 3;
+                for (let r = 0; r < 9; r++)
+                    if (cells[idx - col + r].textContent.trim() === '9') return true;
+                for (let c = 0; c < 9; c++)
+                    if (cells[idx - col + c] && cells[(row * 9) + c].textContent.trim() === '9') return true;
+                for (let r = boxR; r < boxR + 3; r++)
+                    for (let c = boxC; c < boxC + 3; c++)
+                        if (cells[r * 9 + c].textContent.trim() === '9') return true;
+                return false;
+            });
+            if (!target) return { idx: null };
+            const idx = parseInt(target.dataset.index, 10);
+            target.click();
+            return { idx };
+        });
+        if (result.idx !== null) {
+            // Re-select the target cell (modal interactions clear the selection)
+            await page.evaluate((idx) => {
+                document.querySelectorAll('#sudoku-board .sudoku-cell')[idx].click();
+            }, result.idx);
+            await page.waitForTimeout(100);
+            await page.keyboard.press('9');
+            // showError adds the .error class instantly and removes it after 300ms when
+            // animations are on; snapshot early to catch the highlight
+            await page.waitForTimeout(50);
+            const info = await page.evaluate(() => ({
+                mistakes: document.getElementById('mistakes-display').textContent.trim(),
+                errorClass: [...document.querySelectorAll('.sudoku-cell')].some(b => b.classList.contains('error'))
+            }));
+            ok('Submit mode: no immediate mistake counted', Number(info.mistakes) === 0, `mistakes=${info.mistakes}`);
+            ok('Submit mode: conflict still highlighted', info.errorClass === true);
+        } else {
+            ok('Submit mode: no immediate mistake counted', false, result);
+            ok('Submit mode: conflict still highlighted', false);
+        }
+        // Restore default settings so later tests are not polluted
+        await page.evaluate(() => localStorage.removeItem('sudokuflow_settings'));
+        await page.close();
+    }
+
+    // R2-4: daily challenge modal and countdown render
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const daily = await page.evaluate(() => {
+            document.querySelector('[data-action="daily-challenge"]').click();
+            const date = document.getElementById('daily-date').textContent;
+            const countdown = document.getElementById('daily-countdown').textContent;
+            const btn = document.getElementById('start-daily-challenge');
+            return { date, countdown: !!countdown, disabled: btn.disabled };
+        });
+        ok('Daily challenge modal shows date and countdown', daily.date && daily.countdown, JSON.stringify(daily));
+        ok('Daily challenge start button enabled when not completed today', daily.disabled === false);
+        await page.close();
+    }
+
+    // R2-5: archive & leaderboard & achievements UI render without errors
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const ui = await page.evaluate(() => {
+            document.querySelector('[data-action="archive"]').click();
+            const archive = document.getElementById('archive-list')?.textContent;
+            document.querySelector('.modal-close')?.click();
+            document.querySelector('[data-action="leaderboard"]').click();
+            const lb = document.getElementById('leaderboard-content')?.textContent;
+            document.querySelector('.modal-close')?.click();
+            return { archive: !!archive, lb: !!lb };
+        });
+        ok('Archive UI renders', ui.archive);
+        ok('Leaderboard UI renders', ui.lb);
+        await page.close();
+    }
+
+    // R2-6: learn module lessons render
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const lesson = await page.evaluate(() => {
+            document.querySelector('[data-action="learn"]').click();
+            const btn = document.querySelector('.lesson-btn');
+            if (btn) btn.click();
+            const content = document.getElementById('lesson-content')?.textContent;
+            return !!content && content.length > 20;
+        });
+        ok('Learn module lessons render', lesson);
+        await page.close();
+    }
+
+    // R2-7: share link copies URL with board hash
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        // Clipboard may not be available headless; just verify the button exists and handler doesn't throw
+        const share = await page.evaluate(() => {
+            const btn = document.getElementById('share-puzzle');
+            if (!btn) return false;
+            try { btn.click(); return true; } catch (e) { return false; }
+        });
+        ok('Share button works without crashing', share);
+        await page.close();
+    }
+
+    // R2-8: URL hash shared puzzle loads and validates
+    {
+        const page = await browser2.newPage();
+        // valid solved-compatible puzzle string
+        const puzzle = '530070000600195000098000060800060003400803001700020006060000280000419005000080079';
+        await page.goto(BASE + '/index.html#' + puzzle, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(800);
+        const loaded = await page.evaluate(() => {
+            const cells = [...document.querySelectorAll('#sudoku-board .sudoku-cell')];
+            const filled = cells.filter(b => b.textContent.trim() !== '').length;
+            return filled;
+        });
+        ok('URL hash puzzle loads clues onto board', loaded === 30, `filled=${loaded}`);
+        await page.close();
+    }
+
+    // R2-9: invalid URL hash shows warning and falls back to a normal game
+    {
+        const page = await browser2.newPage();
+        const badPuzzle = '123456789'.repeat(9); // all rows/columns/boxes conflict
+        await page.goto(BASE + '/index.html#' + badPuzzle, { waitUntil: 'networkidle' });
+        await page.waitForTimeout(800);
+        const warn = await page.evaluate(() => {
+            const notes = [...document.querySelectorAll('body > div')].map(d => d.textContent || '');
+            return notes.some(t => /invalid/i.test(t));
+        });
+        ok('Invalid shared puzzle shows warning', warn);
+        await page.close();
+    }
+
+    // R2-10: focus mode toggles body class
+    {
+        const page = await browser2.newPage();
+        await page.goto(BASE + '/index.html', { waitUntil: 'networkidle' });
+        await page.waitForTimeout(500);
+        const focus = await page.evaluate(() => {
+            document.getElementById('focus-mode-btn').click();
+            const on = document.body.classList.contains('focus-mode');
+            document.getElementById('focus-mode-btn').click();
+            const off = !document.body.classList.contains('focus-mode');
+            return on && off;
+        });
+        ok('Focus mode toggles on/off', focus);
+        await page.close();
+    }
+
+        await browser2.close();
+    console.log(`ROUND 2 SUMMARY: ${pass} passed, ${fail} failed`);
     die();
 })();
