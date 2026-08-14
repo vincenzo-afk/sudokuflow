@@ -7,13 +7,14 @@
     const GRID_SIZE = 9;
     const BOX_SIZE = 3;
     const STORAGE_PREFIX = 'sudokuflow_';
-    
+
     const DIFFICULTY = {
         easy: { min: 36, max: 40, name: 'Easy' },
         medium: { min: 30, max: 35, name: 'Medium' },
         hard: { min: 25, max: 29, name: 'Hard' },
         expert: { min: 22, max: 24, name: 'Expert' },
-        insane: { min: 17, max: 21, name: 'Insane' }
+        insane: { min: 17, max: 21, name: 'Insane' },
+        custom: { min: 17, max: 50, name: 'Custom' }
     };
 
     // === STATE ===
@@ -28,6 +29,7 @@
         notesMode: false,
         gameMode: 'classic',
         difficulty: 'medium',
+        customClues: 30,
         timer: 0,
         timerInterval: null,
         timerRunning: false,
@@ -35,6 +37,7 @@
         hintsUsed: 0,
         score: 0,
         isPaused: false,
+        gameActive: false,
         editCounts: Array(81).fill(0),
         cellHistory: Array(81).fill(null).map(() => [])
     };
@@ -118,23 +121,23 @@
         const row = getRow(index);
         const col = getCol(index);
         const box = getBox(index);
-        
+
         // Check row
         for (let c = 0; c < GRID_SIZE; c++) {
             if (c !== col && board[getIndex(row, c)] === num) return false;
         }
-        
+
         // Check column
         for (let r = 0; r < GRID_SIZE; r++) {
             if (r !== row && board[getIndex(r, col)] === num) return false;
         }
-        
+
         // Check box
         const boxCells = getBoxCells(box);
         for (const cell of boxCells) {
             if (cell !== index && board[cell] === num) return false;
         }
-        
+
         return true;
     }
 
@@ -152,7 +155,7 @@
     function generateSolution(seed = null) {
         const board = Array(81).fill(0);
         const random = seed !== null ? mulberry32(seed) : Math.random;
-        
+
         function shuffle(array) {
             const arr = [...array];
             for (let i = arr.length - 1; i > 0; i--) {
@@ -161,11 +164,11 @@
             }
             return arr;
         }
-        
+
         function solve(board) {
             const empty = board.indexOf(0);
             if (empty === -1) return true;
-            
+
             const numbers = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]);
             for (const num of numbers) {
                 if (isValid(board, empty, num)) {
@@ -176,32 +179,34 @@
             }
             return false;
         }
-        
+
         solve(board);
         return board;
     }
 
-    function generatePuzzle(difficulty, seed = null) {
+    function generatePuzzle(difficulty, seed = null, cluesOverride = null) {
         const solution = generateSolution(seed);
         const puzzle = [...solution];
         const random = seed !== null ? mulberry32(seed + 1) : Math.random;
-        
+
         const { min, max } = DIFFICULTY[difficulty] || DIFFICULTY.medium;
-        const clues = min + Math.floor(random() * (max - min + 1));
+        const clues = cluesOverride !== null
+            ? Math.min(max, Math.max(min, cluesOverride))
+            : min + Math.floor(random() * (max - min + 1));
         const cellsToRemove = 81 - clues;
-        
+
         const indices = Array.from({ length: 81 }, (_, i) => i);
         for (let i = indices.length - 1; i > 0; i--) {
             const j = Math.floor(random() * (i + 1));
             [indices[i], indices[j]] = [indices[j], indices[i]];
         }
-        
+
         let removed = 0;
         for (const index of indices) {
             if (removed >= cellsToRemove) break;
             const temp = puzzle[index];
             puzzle[index] = 0;
-            
+
             // Verify unique solution (simplified check)
             const testBoard = [...puzzle];
             if (hasUniqueSolution(testBoard)) {
@@ -210,13 +215,13 @@
                 puzzle[index] = temp;
             }
         }
-        
+
         return { puzzle, solution };
     }
 
     function hasUniqueSolution(board) {
         let solutions = 0;
-        
+
         function solve(b) {
             if (solutions > 1) return;
             const empty = b.indexOf(0);
@@ -224,7 +229,7 @@
                 solutions++;
                 return;
             }
-            
+
             for (let num = 1; num <= 9; num++) {
                 if (isValid(b, empty, num)) {
                     b[empty] = num;
@@ -233,7 +238,7 @@
                 }
             }
         }
-        
+
         solve([...board]);
         return solutions === 1;
     }
@@ -241,11 +246,11 @@
     // === SOLVER ENGINE ===
     function solvePuzzle(board) {
         const b = [...board];
-        
+
         function solve() {
             const empty = b.indexOf(0);
             if (empty === -1) return true;
-            
+
             for (let num = 1; num <= 9; num++) {
                 if (isValid(b, empty, num)) {
                     b[empty] = num;
@@ -255,7 +260,7 @@
             }
             return false;
         }
-        
+
         solve();
         return b;
     }
@@ -275,20 +280,20 @@
                 }
             }
         }
-        
+
         // Try hidden singles
         for (let i = 0; i < 81; i++) {
             if (board[i] === 0) {
                 const row = getRow(i);
                 const col = getCol(i);
                 const box = getBox(i);
-                
+
                 for (let num = 1; num <= 9; num++) {
                     if (!isValid(board, i, num)) continue;
-                    
+
                     // Check if only cell in row
                     const rowCells = getRowCells(row);
-                    const canPlaceInRow = rowCells.filter(c => 
+                    const canPlaceInRow = rowCells.filter(c =>
                         board[c] === 0 && isValid(board, c, num)
                     );
                     if (canPlaceInRow.length === 1 && canPlaceInRow[0] === i) {
@@ -299,10 +304,10 @@
                             explanation: `In row ${row+1}, ${num} can only go in R${row+1}C${col+1}`
                         };
                     }
-                    
+
                     // Check if only cell in column
                     const colCells = getColCells(col);
-                    const canPlaceInCol = colCells.filter(c => 
+                    const canPlaceInCol = colCells.filter(c =>
                         board[c] === 0 && isValid(board, c, num)
                     );
                     if (canPlaceInCol.length === 1 && canPlaceInCol[0] === i) {
@@ -313,10 +318,10 @@
                             explanation: `In column ${col+1}, ${num} can only go in R${row+1}C${col+1}`
                         };
                     }
-                    
+
                     // Check if only cell in box
                     const boxCells = getBoxCells(box);
-                    const canPlaceInBox = boxCells.filter(c => 
+                    const canPlaceInBox = boxCells.filter(c =>
                         board[c] === 0 && isValid(board, c, num)
                     );
                     if (canPlaceInBox.length === 1 && canPlaceInBox[0] === i) {
@@ -330,7 +335,7 @@
                 }
             }
         }
-        
+
         // Fallback to backtracking
         for (let i = 0; i < 81; i++) {
             if (board[i] === 0) {
@@ -345,7 +350,7 @@
                 }
             }
         }
-        
+
         return null;
     }
 
@@ -363,12 +368,12 @@
     function getHint() {
         const level = parseInt(settings.hintLevel);
         const step = solveStep(state.board);
-        
+
         if (!step) return null;
-        
+
         const row = getRow(step.cell);
         const col = getCol(step.cell);
-        
+
         if (level === 1) {
             // Gentle hint
             const hints = [
@@ -403,7 +408,7 @@
     function saveHistory() {
         // Remove any future history
         state.history = state.history.slice(0, state.historyIndex + 1);
-        
+
         state.history.push({
             board: [...state.board],
             notes: state.notes.map(set => new Set(set)),
@@ -411,15 +416,15 @@
             hintsUsed: state.hintsUsed,
             timer: state.timer
         });
-        
+
         state.historyIndex++;
-        
+
         // Limit history size
         if (state.history.length > 100) {
             state.history.shift();
             state.historyIndex--;
         }
-        
+
         updateUndoRedoButtons();
     }
 
@@ -432,7 +437,7 @@
             state.mistakes = snapshot.mistakes;
             state.hintsUsed = snapshot.hintsUsed;
             state.timer = snapshot.timer;
-            
+
             renderBoard();
             updateStats();
             updateUndoRedoButtons();
@@ -449,7 +454,7 @@
             state.mistakes = snapshot.mistakes;
             state.hintsUsed = snapshot.hintsUsed;
             state.timer = snapshot.timer;
-            
+
             renderBoard();
             updateStats();
             updateUndoRedoButtons();
@@ -469,7 +474,17 @@
         if (!state.timerRunning && !state.isPaused) {
             state.timerRunning = true;
             state.timerInterval = setInterval(() => {
-                state.timer++;
+                if (state.gameMode === 'timed') {
+                    // Countdown mode
+                    state.timer--;
+                    if (state.timer <= 0) {
+                        state.timer = 0;
+                        gameOver('Time is up!');
+                        return;
+                    }
+                } else {
+                    state.timer++;
+                }
                 updateTimerDisplay();
                 autoSaveGame();
             }, 1000);
@@ -495,15 +510,17 @@
 
     function stopTimer() {
         clearInterval(state.timerInterval);
+        state.timerInterval = null;
         state.timerRunning = false;
     }
 
     function updateTimerDisplay() {
-        if (!settings.showTimer && state.gameMode !== 'timed') return;
-        
-        const minutes = Math.floor(state.timer / 60);
-        const seconds = state.timer % 60;
-        const display = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+        const minutes = Math.floor(Math.abs(state.timer) / 60);
+        const seconds = Math.abs(state.timer) % 60;
+        let display = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
+        if (state.gameMode === 'timed') {
+            display = '⏱ ' + display;
+        }
         document.getElementById('timer-display').textContent = display;
     }
 
@@ -513,42 +530,43 @@
         const maxMistakes = state.gameMode === 'hardcore' ? 3 : '∞';
         document.getElementById('mistake-counter').textContent = `❌ ${state.mistakes}/${maxMistakes}`;
         document.getElementById('mistakes-display').textContent = state.mistakes;
-        
+
         // Hints
         document.getElementById('hints-display').textContent = state.hintsUsed;
-        
+
         // Completion
         const filled = state.board.filter(v => v !== 0).length;
         const total = 81;
         const completion = Math.round((filled / total) * 100);
         document.getElementById('completion-display').textContent = `${completion}%`;
         document.getElementById('progress-text').textContent = `${completion}%`;
-        
+
         // Progress ring
         const circle = document.getElementById('progress-ring-circle');
         const circumference = 2 * Math.PI * 35;
         const offset = circumference - (completion / 100) * circumference;
         circle.style.strokeDashoffset = offset;
-        
+
         // Score
         const baseScore = 2000;
-        const timePenalty = Math.floor(state.timer / 10);
+        const elapsed = state.gameMode === 'timed' ? (600 - state.timer) : state.timer;
+        const timePenalty = Math.floor(elapsed / 10);
         const mistakePenalty = state.mistakes * 100;
         const hintPenalty = state.hintsUsed * 50;
         state.score = Math.max(0, baseScore - timePenalty - mistakePenalty - hintPenalty);
         document.getElementById('score-display').textContent = state.score;
-        
+
         // Streak
         const streak = getStreak();
         document.getElementById('streak-display').textContent = streak;
-        
+
         // Best time
         const bestTime = getBestTime(state.difficulty);
         document.getElementById('best-time-display').textContent = bestTime || '--:--';
-        
+
         // Strategy assistant
         updateStrategyAssistant();
-        
+
         // Mini heatmap
         drawMiniHeatmap();
     }
@@ -556,12 +574,12 @@
     function updateStrategyAssistant() {
         const step = solveStep(state.board);
         const strategyEl = document.getElementById('strategy-hint');
-        
+
         if (!step) {
             strategyEl.textContent = 'Keep going! You\'re doing great.';
             return;
         }
-        
+
         const suggestions = [
             `Try looking for ${step.technique.toLowerCase()}`,
             `Focus on row ${getRow(step.cell) + 1}`,
@@ -569,48 +587,64 @@
             `Examine box ${getBox(step.cell) + 1}`,
             `Look for cells with few candidates`
         ];
-        
+
         strategyEl.textContent = suggestions[Math.floor(Math.random() * suggestions.length)];
     }
 
     function drawMiniHeatmap() {
         const canvas = document.getElementById('mini-heatmap');
         if (!canvas) return;
-        
+
         const ctx = canvas.getContext('2d');
         const cellSize = 10;
-        
+
         ctx.clearRect(0, 0, 90, 90);
-        
+
         const maxEdits = Math.max(...state.editCounts, 1);
-        
+
         for (let i = 0; i < 81; i++) {
             const row = getRow(i);
             const col = getCol(i);
             const intensity = state.editCounts[i] / maxEdits;
-            
+
             ctx.fillStyle = `rgba(35, 131, 226, ${intensity})`;
             ctx.fillRect(col * cellSize, row * cellSize, cellSize, cellSize);
-            
+
             ctx.strokeStyle = 'rgba(0,0,0,0.1)';
             ctx.strokeRect(col * cellSize, row * cellSize, cellSize, cellSize);
         }
     }
 
-    // === SOUND ENGINE ===
-    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    // === SOUND ENGINE (lazy init to respect browser autoplay policies) ===
+    let audioContext = null;
+
+    function getAudioContext() {
+        if (!audioContext) {
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+            } catch (e) {
+                console.warn('Web Audio not supported', e);
+                audioContext = null;
+            }
+        } else if (audioContext.state === 'suspended') {
+            audioContext.resume();
+        }
+        return audioContext;
+    }
 
     function playSound(type) {
         if (!settings.sound) return;
-        
-        const oscillator = audioContext.createOscillator();
-        const gainNode = audioContext.createGain();
-        
+        const ctx = getAudioContext();
+        if (!ctx) return;
+
+        const oscillator = ctx.createOscillator();
+        const gainNode = ctx.createGain();
+
         oscillator.connect(gainNode);
-        gainNode.connect(audioContext.destination);
-        
-        const now = audioContext.currentTime;
-        
+        gainNode.connect(ctx.destination);
+
+        const now = ctx.currentTime;
+
         switch (type) {
             case 'tap':
                 oscillator.frequency.setValueAtTime(220, now);
@@ -619,7 +653,7 @@
                 oscillator.start(now);
                 oscillator.stop(now + 0.05);
                 break;
-                
+
             case 'error':
                 oscillator.frequency.setValueAtTime(100, now);
                 gainNode.gain.setValueAtTime(0.2, now);
@@ -627,15 +661,15 @@
                 oscillator.start(now);
                 oscillator.stop(now + 0.1);
                 break;
-                
+
             case 'complete':
                 // Arpeggio C-E-G
                 const notes = [261.63, 329.63, 392.00];
                 notes.forEach((freq, i) => {
-                    const osc = audioContext.createOscillator();
-                    const gain = audioContext.createGain();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
                     osc.connect(gain);
-                    gain.connect(audioContext.destination);
+                    gain.connect(ctx.destination);
                     osc.frequency.setValueAtTime(freq, now + i * 0.1);
                     gain.gain.setValueAtTime(0.2, now + i * 0.1);
                     gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.1 + 0.3);
@@ -643,14 +677,14 @@
                     osc.stop(now + i * 0.1 + 0.3);
                 });
                 return;
-                
+
             case 'victory':
                 const victoryNotes = [261.63, 293.66, 329.63, 349.23, 392.00, 440.00, 493.88, 523.25];
                 victoryNotes.forEach((freq, i) => {
-                    const osc = audioContext.createOscillator();
-                    const gain = audioContext.createGain();
+                    const osc = ctx.createOscillator();
+                    const gain = ctx.createGain();
                     osc.connect(gain);
-                    gain.connect(audioContext.destination);
+                    gain.connect(ctx.destination);
                     osc.frequency.setValueAtTime(freq, now + i * 0.08);
                     gain.gain.setValueAtTime(0.15, now + i * 0.08);
                     gain.gain.exponentialRampToValueAtTime(0.01, now + i * 0.08 + 0.2);
@@ -679,18 +713,19 @@
             hintsUsed: state.hintsUsed,
             gameMode: state.gameMode,
             difficulty: state.difficulty,
+            customClues: state.customClues,
             timestamp: Date.now(),
             editCounts: state.editCounts,
             cellHistory: state.cellHistory
         };
-        
+
         localStorage.setItem(STORAGE_PREFIX + 'current_game', JSON.stringify(gameState));
     }
 
     function loadGame() {
         const saved = localStorage.getItem(STORAGE_PREFIX + 'current_game');
         if (!saved) return false;
-        
+
         try {
             const gameState = JSON.parse(saved);
             state.board = gameState.board;
@@ -702,9 +737,16 @@
             state.hintsUsed = gameState.hintsUsed || 0;
             state.gameMode = gameState.gameMode || 'classic';
             state.difficulty = gameState.difficulty || 'medium';
+            state.customClues = gameState.customClues || 30;
             state.editCounts = gameState.editCounts || Array(81).fill(0);
             state.cellHistory = gameState.cellHistory || Array(81).fill(null).map(() => []);
-            
+
+            // Sanity check: guard against corrupted saves
+            if (!Array.isArray(state.board) || state.board.length !== 81 ||
+                !Array.isArray(state.solution) || state.solution.length !== 81) {
+                throw new Error('Corrupted save data');
+            }
+
             // Initialize history
             state.history = [{
                 board: [...state.board],
@@ -714,42 +756,50 @@
                 timer: state.timer
             }];
             state.historyIndex = 0;
-            
+            state.isPaused = false;
+            state.gameActive = true;
+
             renderBoard();
             updateStats();
             updateTimerDisplay();
             updateGameModeDisplay();
-            
+            updateUndoRedoButtons();
+
             return true;
         } catch (e) {
             console.error('Error loading game:', e);
+            // Discard corrupted save so it doesn't block the app
+            localStorage.removeItem(STORAGE_PREFIX + 'current_game');
             return false;
         }
     }
 
     function saveCompletedGame() {
         const archive = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'archive') || '[]');
-        
+
         archive.unshift({
             date: new Date().toISOString(),
             difficulty: state.difficulty,
             gameMode: state.gameMode,
-            time: state.timer,
+            time: state.gameMode === 'timed' ? (600 - state.timer) : state.timer,
             mistakes: state.mistakes,
             hints: state.hintsUsed,
             score: state.score
         });
-        
+
         // Keep only last 10
         if (archive.length > 10) {
             archive.pop();
         }
-        
+
         localStorage.setItem(STORAGE_PREFIX + 'archive', JSON.stringify(archive));
     }
 
     // === THEME MANAGER ===
     function setTheme(theme) {
+        if (!['notion-light', 'notion-dark', 'cream', 'paper', 'forest', 'midnight'].includes(theme)) {
+            theme = 'notion-light';
+        }
         settings.theme = theme;
         document.body.className = theme;
         saveSettings();
@@ -772,47 +822,47 @@
     function checkAchievements() {
         const achievements = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'achievements') || '{}');
         const stats = getStats();
-        
+
         // First victory
         if (stats.totalCompleted >= 1 && !achievements.first_victory) {
             unlockAchievement('first_victory');
         }
-        
+
         // Ten wins
         if (stats.totalCompleted >= 10 && !achievements.ten_wins) {
             unlockAchievement('ten_wins');
         }
-        
+
         // Zen master
         if (state.gameMode === 'zen' && !achievements.zen_master) {
             unlockAchievement('zen_master');
         }
-        
+
         // Speed demon
         if (state.timer < 180 && !achievements.speed_demon) {
             unlockAchievement('speed_demon');
         }
-        
+
         // Perfect solve
         if (state.mistakes === 0 && state.hintsUsed === 0 && !achievements.perfect_solve) {
             unlockAchievement('perfect_solve');
         }
-        
+
         // 7-day streak
         if (getStreak() >= 7 && !achievements.seven_streak) {
             unlockAchievement('seven_streak');
         }
-        
+
         // Hardcore survivor
         if (state.gameMode === 'hardcore' && !achievements.hardcore_survivor) {
             unlockAchievement('hardcore_survivor');
         }
-        
+
         // Expert solver
         if (state.difficulty === 'expert' && stats.expertCompleted >= 5 && !achievements.expert_solver) {
             unlockAchievement('expert_solver');
         }
-        
+
         // Night owl
         const hour = new Date().getHours();
         if (hour >= 0 && hour < 6 && !achievements.night_owl) {
@@ -824,7 +874,7 @@
         const achievements = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'achievements') || '{}');
         achievements[id] = Date.now();
         localStorage.setItem(STORAGE_PREFIX + 'achievements', JSON.stringify(achievements));
-        
+
         // Show notification
         const achievement = ACHIEVEMENTS[id];
         showNotification(`🎉 Achievement Unlocked: ${achievement.title}!`);
@@ -834,17 +884,15 @@
     function addToLeaderboard(type, entry) {
         const key = STORAGE_PREFIX + 'leaderboard_' + type;
         const board = JSON.parse(localStorage.getItem(key) || '[]');
-        
+
         board.push(entry);
         board.sort((a, b) => a.time - b.time);
-        
-        if (type === 'daily') {
-            // Keep all daily entries
-        } else {
+
+        if (type !== 'daily') {
             // Keep top 10 for all-time
             board.splice(10);
         }
-        
+
         localStorage.setItem(key, JSON.stringify(board));
     }
 
@@ -857,16 +905,16 @@
     function renderBoard() {
         const board = document.getElementById('sudoku-board');
         board.innerHTML = '';
-        
+
         for (let i = 0; i < 81; i++) {
             const cell = document.createElement('div');
             cell.className = 'sudoku-cell';
             cell.dataset.index = i;
-            
+
             if (state.fixed[i]) {
                 cell.classList.add('fixed');
             }
-            
+
             if (state.board[i] !== 0) {
                 cell.textContent = state.board[i];
             } else if (state.notes[i].size > 0) {
@@ -882,19 +930,18 @@
                 }
                 cell.appendChild(notesGrid);
             }
-            
+
             cell.addEventListener('click', () => selectCell(i));
             board.appendChild(cell);
         }
-        
+
         if (state.selectedCell !== null) {
             highlightCell(state.selectedCell);
         }
     }
 
     function selectCell(index) {
-        if (state.fixed[index]) return;
-        
+        // Allow selecting any cell for navigation/highlighting (fixed cells can't be edited)
         state.selectedCell = index;
         highlightCell(index);
         playSound('tap');
@@ -905,20 +952,20 @@
         document.querySelectorAll('.sudoku-cell').forEach(cell => {
             cell.classList.remove('selected', 'highlight-row', 'highlight-col', 'highlight-box', 'highlight-same-number');
         });
-        
+
         const cells = document.querySelectorAll('.sudoku-cell');
         cells[index].classList.add('selected');
-        
+
         if (settings.highlightRCB) {
             const row = getRow(index);
             const col = getCol(index);
             const box = getBox(index);
-            
+
             getRowCells(row).forEach(i => cells[i].classList.add('highlight-row'));
             getColCells(col).forEach(i => cells[i].classList.add('highlight-col'));
             getBoxCells(box).forEach(i => cells[i].classList.add('highlight-box'));
         }
-        
+
         if (settings.highlightNumbers && state.board[index] !== 0) {
             const num = state.board[index];
             for (let i = 0; i < 81; i++) {
@@ -931,13 +978,14 @@
 
     function setCellValue(num) {
         if (state.selectedCell === null) return;
+        if (!state.gameActive || state.isPaused) return;
         if (state.fixed[state.selectedCell]) return;
-        
+
         const index = state.selectedCell;
-        
+
         // Save to history before change
         saveHistory();
-        
+
         if (state.notesMode) {
             // Toggle note
             if (state.notes[index].has(num)) {
@@ -947,14 +995,13 @@
             }
         } else {
             // Set value
-            const oldValue = state.board[index];
             state.board[index] = num;
             state.notes[index].clear();
-            
+
             // Track edit
             state.editCounts[index]++;
             state.cellHistory[index].push(num);
-            
+
             // Auto-eliminate notes in related cells
             if (settings.autoCheck) {
                 const related = getRelatedCells(index);
@@ -962,17 +1009,18 @@
                     state.notes[i].delete(num);
                 });
             }
-            
+
             // Check if correct
             if (settings.mistakeMode === 'immediate' && settings.autoCheck) {
                 if (num !== state.solution[index]) {
                     state.mistakes++;
                     showError(index);
                     playSound('error');
-                    
+
                     // Check hardcore game over
                     if (state.gameMode === 'hardcore' && state.mistakes >= 3) {
-                        gameOver();
+                        gameOver('You made 3 mistakes in Hardcore mode.');
+                        return;
                     }
                 } else {
                     if (settings.animations) {
@@ -983,13 +1031,13 @@
             } else {
                 playSound('tap');
             }
-            
+
             // Check completion
             if (isPuzzleComplete()) {
                 completePuzzle();
             }
         }
-        
+
         renderBoard();
         updateStats();
         saveGame();
@@ -997,14 +1045,15 @@
 
     function eraseCell() {
         if (state.selectedCell === null) return;
+        if (!state.gameActive || state.isPaused) return;
         if (state.fixed[state.selectedCell]) return;
-        
+
         const index = state.selectedCell;
         saveHistory();
-        
+
         state.board[index] = 0;
         state.notes[index].clear();
-        
+
         renderBoard();
         updateStats();
         playSound('tap');
@@ -1020,13 +1069,13 @@
     function showError(index) {
         const cells = document.querySelectorAll('.sudoku-cell');
         cells[index].classList.add('error');
-        
+
         if (settings.animations) {
             setTimeout(() => {
                 cells[index].classList.remove('error');
             }, 300);
         }
-        
+
         // Show conflicts
         const num = state.board[index];
         const related = getRelatedCells(index);
@@ -1051,19 +1100,31 @@
     }
 
     function completePuzzle() {
+        if (!state.gameActive) return;
+        state.gameActive = false;
         stopTimer();
-        
+
         // Save to archive
         saveCompletedGame();
-        
+
         // Update best time
         updateBestTime(state.difficulty, state.timer);
-        
+
         // Update stats
         incrementStat('totalCompleted');
         incrementStat(state.difficulty + 'Completed');
-        
-        // Update daily streak
+
+        // Leaderboard: add to all-time
+        addToLeaderboard('all-time', {
+            name: settings.playerName || 'Anonymous',
+            time: state.timer,
+            mistakes: state.mistakes,
+            hints: state.hintsUsed,
+            difficulty: state.difficulty,
+            date: getTodayString()
+        });
+
+        // Update daily streak and daily leaderboard
         if (state.gameMode === 'daily') {
             updateDailyStreak();
             addToLeaderboard('daily', {
@@ -1074,31 +1135,36 @@
                 date: getTodayString()
             });
         }
-        
+
         // Check achievements
         checkAchievements();
-        
+
         // Celebration
         playSound('victory');
         if (typeof confetti !== 'undefined') {
-            confetti({
-                particleCount: 100,
-                spread: 70,
-                origin: { y: 0.6 }
-            });
+            try {
+                confetti({
+                    particleCount: 100,
+                    spread: 70,
+                    origin: { y: 0.6 }
+                });
+            } catch (e) {
+                // Confetti library unavailable; continue without celebration effect
+            }
         }
-        
+
         // Animate board
         animateCompletionGlow();
-        
+
         // Show completion modal
         setTimeout(() => {
             showCompletionModal();
         }, 1000);
-        
+
         // Auto-start new game in infinite mode
         if (state.gameMode === 'infinite') {
             setTimeout(() => {
+                document.getElementById('completion-modal').classList.remove('active');
                 startNewGame(state.difficulty, 'infinite');
             }, 3000);
         }
@@ -1115,48 +1181,50 @@
 
     function showCompletionModal() {
         const modal = document.getElementById('completion-modal');
-        
-        const minutes = Math.floor(state.timer / 60);
-        const seconds = state.timer % 60;
+
+        const elapsed = state.gameMode === 'timed' ? (600 - state.timer) : state.timer;
+        const minutes = Math.floor(elapsed / 60);
+        const seconds = elapsed % 60;
         const timeStr = `${minutes.toString().padStart(2, '0')}:${seconds.toString().padStart(2, '0')}`;
-        
-        const accuracy = Math.round((1 - state.mistakes / 81) * 100);
-        
+
+        const attempts = Math.max(1, state.mistakes + state.board.filter((v, i) => v !== 0 && v === state.solution[i]).length);
+        const accuracy = Math.min(100, Math.round(((attempts - state.mistakes) / attempts) * 100));
+
         let rank = '⭐ Beginner';
         if (state.score > 1500) rank = '⭐⭐ Expert';
         if (state.score > 1800) rank = '⭐⭐⭐ Master';
-        
+
         document.getElementById('completion-time').textContent = timeStr;
         document.getElementById('completion-accuracy').textContent = accuracy + '%';
         document.getElementById('completion-score').textContent = state.score;
         document.getElementById('completion-rank').textContent = rank;
-        
+
         modal.classList.add('active');
     }
 
-    function gameOver() {
+    function gameOver(message) {
+        if (!state.gameActive && state.board.every((v, i) => v !== 0)) return;
+        state.gameActive = false;
         stopTimer();
-        alert('Game Over! You made 3 mistakes in Hardcore mode.');
-        startNewGame(state.difficulty, 'classic');
+
+        const modal = document.getElementById('gameover-modal');
+        document.getElementById('gameover-message').textContent = message || 'You made 3 mistakes in Hardcore mode.';
+        modal.classList.add('active');
     }
 
     // === KEYBOARD CONTROLLER ===
     function handleKeyPress(e) {
-        if (state.isPaused) return;
-        
-        // Check if typing in input
-        if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-        
         // Number keys
         if (e.key >= '1' && e.key <= '9') {
-            setCellValue(parseInt(e.key));
+            setCellValue(parseInt(e.key, 10));
+            return;
         }
-        
+
         // Arrow keys
-        if (state.selectedCell !== null) {
+        if (e.key.startsWith('Arrow') && state.selectedCell !== null) {
             const row = getRow(state.selectedCell);
             const col = getCol(state.selectedCell);
-            
+
             if (e.key === 'ArrowUp' && row > 0) {
                 selectCell(getIndex(row - 1, col));
                 e.preventDefault();
@@ -1170,24 +1238,28 @@
                 selectCell(getIndex(row, col + 1));
                 e.preventDefault();
             }
+            return;
         }
-        
+
         // Backspace/Delete
         if (e.key === 'Backspace' || e.key === 'Delete') {
             eraseCell();
             e.preventDefault();
+            return;
         }
-        
+
         // Notes mode
         if (e.key === 'n' || e.key === 'N') {
             toggleNotesMode();
+            return;
         }
-        
+
         // Hint
         if (e.key === 'h' || e.key === 'H') {
             showHint();
+            return;
         }
-        
+
         // Undo/Redo
         if (e.ctrlKey || e.metaKey) {
             if (e.key === 'z' && !e.shiftKey) {
@@ -1197,8 +1269,9 @@
                 redo();
                 e.preventDefault();
             }
+            return;
         }
-        
+
         // Pause
         if (e.key === 'p' || e.key === 'P') {
             if (state.isPaused) {
@@ -1206,83 +1279,98 @@
             } else {
                 pauseTimer();
             }
+            return;
         }
-        
+
         // Focus mode
         if (e.key === 'f' || e.key === 'F') {
             toggleFocusMode();
+            return;
         }
-        
+
         // Shortcuts help
         if (e.key === '?') {
             document.getElementById('shortcuts-modal').classList.add('active');
+            return;
         }
-        
+
+        // Escape - close modals / deselect
+        if (e.key === 'Escape') {
+            closeAllModals();
+            state.selectedCell = null;
+            renderBoard();
+            return;
+        }
+
         // Space - deselect
         if (e.key === ' ') {
             state.selectedCell = null;
             renderBoard();
             e.preventDefault();
+            return;
         }
     }
 
     // === GAME MODES ===
-    function startNewGame(difficulty, mode) {
+    function startNewGame(difficulty, mode, cluesOverride = null) {
         // Stop current game
         stopTimer();
-        
+        closeAllModals();
+
         // Generate puzzle
         let puzzleData;
         if (mode === 'daily') {
             const seed = getDailySeed();
-            puzzleData = generatePuzzle(difficulty, seed);
+            puzzleData = generatePuzzle(difficulty, seed, cluesOverride);
         } else {
-            puzzleData = generatePuzzle(difficulty);
+            puzzleData = generatePuzzle(difficulty, null, cluesOverride);
         }
-        
+
         state.board = [...puzzleData.puzzle];
         state.solution = [...puzzleData.solution];
         state.fixed = state.board.map(v => v !== 0);
         state.notes = Array(81).fill(null).map(() => new Set());
-        state.timer = 0;
+        state.timer = mode === 'timed' ? 600 : 0;
         state.mistakes = 0;
         state.hintsUsed = 0;
         state.score = 0;
         state.gameMode = mode;
         state.difficulty = difficulty;
+        state.customClues = cluesOverride !== null ? cluesOverride : state.customClues;
         state.isPaused = false;
         state.selectedCell = null;
+        state.notesMode = false;
+        state.gameActive = true;
         state.editCounts = Array(81).fill(0);
         state.cellHistory = Array(81).fill(null).map(() => []);
-        
+
         // Initialize history
         state.history = [{
             board: [...state.board],
             notes: state.notes.map(set => new Set(set)),
             mistakes: 0,
             hintsUsed: 0,
-            timer: 0
+            timer: state.timer
         }];
         state.historyIndex = 0;
-        
+
         // Auto-notes if enabled
         if (settings.autoNotes) {
             fillAutoNotes();
         }
-        
-        // Special mode setup
-        if (mode === 'timed') {
-            state.timer = 600; // 10 minutes countdown
-        }
-        
+
         renderBoard();
         updateStats();
         updateTimerDisplay();
         updateGameModeDisplay();
+        updateUndoRedoButtons();
         saveGame();
-        
-        // Close modals
-        closeAllModals();
+
+        // Reset notes button visual state
+        document.getElementById('notes-toggle').classList.remove('active');
+
+        // Start the timer for the new game
+        startTimer();
     }
 
     function updateGameModeDisplay() {
@@ -1292,9 +1380,10 @@
             timed: 'Timed Rush',
             zen: 'Zen Mode',
             hardcore: 'Hardcore',
-            infinite: 'Infinite'
+            infinite: 'Infinite',
+            custom: 'Custom'
         };
-        
+
         document.getElementById('game-mode-display').textContent = modeNames[state.gameMode] || 'Classic';
         document.getElementById('difficulty-display').textContent = DIFFICULTY[state.difficulty]?.name || 'Medium';
     }
@@ -1318,16 +1407,16 @@
     }
 
     function getDailySeed() {
-        return parseInt(getTodayString());
+        return parseInt(getTodayString(), 10);
     }
 
     function updateDailyChallenge() {
         const today = getTodayString();
         const completed = localStorage.getItem(STORAGE_PREFIX + 'daily_completed');
         const modal = document.getElementById('daily-challenge-modal');
-        
+
         document.getElementById('daily-date').textContent = new Date().toLocaleDateString();
-        
+
         if (completed === today) {
             document.getElementById('daily-status').textContent = '✅ You\'ve completed today\'s challenge!';
             document.getElementById('start-daily-challenge').disabled = true;
@@ -1335,7 +1424,7 @@
             document.getElementById('daily-status').textContent = 'Ready to start!';
             document.getElementById('start-daily-challenge').disabled = false;
         }
-        
+
         updateDailyCountdown();
     }
 
@@ -1344,12 +1433,12 @@
         const tomorrow = new Date(now);
         tomorrow.setDate(tomorrow.getDate() + 1);
         tomorrow.setHours(0, 0, 0, 0);
-        
+
         const diff = tomorrow - now;
         const hours = Math.floor(diff / (1000 * 60 * 60));
         const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
         const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-        
+
         const countdown = `Next challenge in: ${hours}h ${minutes}m ${seconds}s`;
         const el = document.getElementById('daily-countdown');
         if (el) {
@@ -1360,36 +1449,44 @@
     function updateDailyStreak() {
         const today = getTodayString();
         localStorage.setItem(STORAGE_PREFIX + 'daily_completed', today);
-        
+
         const streak = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'daily_streak') || '[]');
-        streak.push(today);
-        
-        // Keep only unique dates
-        const unique = [...new Set(streak)];
-        localStorage.setItem(STORAGE_PREFIX + 'daily_streak', JSON.stringify(unique));
+        if (!streak.includes(today)) {
+            streak.push(today);
+        }
+
+        localStorage.setItem(STORAGE_PREFIX + 'daily_streak', JSON.stringify(streak));
     }
 
     function getStreak() {
         const streak = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'daily_streak') || '[]');
         if (streak.length === 0) return 0;
-        
-        // Count consecutive days
+
+        // Count consecutive days (use local date strings for consistency)
         let count = 0;
         const today = new Date();
-        
+
         for (let i = 0; i < 365; i++) {
             const date = new Date(today);
             date.setDate(date.getDate() - i);
-            const dateStr = date.toISOString().slice(0, 10).replace(/-/g, '');
-            
+            const dateStr = getTodayStringFor(date);
+
             if (streak.includes(dateStr)) {
                 count++;
             } else {
                 break;
             }
         }
-        
+
         return count;
+    }
+
+    // Local-date version of getTodayString for arbitrary dates
+    function getTodayStringFor(date) {
+        const year = date.getFullYear();
+        const month = String(date.getMonth() + 1).padStart(2, '0');
+        const day = String(date.getDate()).padStart(2, '0');
+        return `${year}${month}${day}`;
     }
 
     // === STATS ===
@@ -1413,8 +1510,8 @@
     function getBestTime(difficulty) {
         const best = localStorage.getItem(STORAGE_PREFIX + 'best_time_' + difficulty);
         if (!best) return null;
-        
-        const seconds = parseInt(best);
+
+        const seconds = parseInt(best, 10);
         const minutes = Math.floor(seconds / 60);
         const secs = seconds % 60;
         return `${minutes.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
@@ -1422,43 +1519,48 @@
 
     function updateBestTime(difficulty, time) {
         const current = localStorage.getItem(STORAGE_PREFIX + 'best_time_' + difficulty);
-        if (!current || time < parseInt(current)) {
+        if (!current || time < parseInt(current, 10)) {
             localStorage.setItem(STORAGE_PREFIX + 'best_time_' + difficulty, time.toString());
         }
     }
 
     // === HINT SYSTEM ===
     function showHint() {
+        if (!state.gameActive || state.isPaused) return;
+
         const hint = getHint();
         if (!hint) {
             showNotification('No hints available!');
             return;
         }
-        
+
         state.hintsUsed++;
-        
+
         if (settings.hintPenalty) {
-            state.timer += 30;
+            if (state.gameMode === 'timed') {
+                state.timer = Math.max(0, state.timer - 30);
+            } else {
+                state.timer += 30;
+            }
         }
-        
+
         showNotification(hint.text);
-        
+
         if (hint.cell !== null) {
             selectCell(hint.cell);
         }
-        
+
         if (hint.value !== null) {
             // Auto-fill the hint value
             setCellValue(hint.value);
         }
-        
+
         updateStats();
         saveGame();
     }
 
     // === NOTIFICATIONS ===
     function showNotification(message) {
-        // Simple alert for now - could be enhanced with custom toast
         const notification = document.createElement('div');
         notification.style.position = 'fixed';
         notification.style.top = '20px';
@@ -1470,29 +1572,43 @@
         notification.style.borderRadius = '8px';
         notification.style.boxShadow = 'var(--shadow-hover)';
         notification.style.zIndex = '9999';
+        notification.style.transition = 'opacity 0.3s ease';
         notification.textContent = message;
-        
+
         document.body.appendChild(notification);
-        
+
         setTimeout(() => {
             notification.style.opacity = '0';
-            notification.style.transition = 'opacity 0.3s';
             setTimeout(() => notification.remove(), 300);
         }, 3000);
     }
 
     // === EXPORT / SHARE ===
     function exportPuzzle() {
-        const puzzleString = state.board.map(v => v || 0).join('');
-        navigator.clipboard.writeText(puzzleString);
-        showNotification('Puzzle copied to clipboard!');
+        try {
+            const puzzleString = state.board.map(v => v || 0).join('');
+            navigator.clipboard.writeText(puzzleString).then(() => {
+                showNotification('Puzzle copied to clipboard!');
+            }).catch(() => {
+                showNotification('Could not copy — clipboard access denied.');
+            });
+        } catch (e) {
+            showNotification('Could not copy — clipboard not available.');
+        }
     }
 
     function sharePuzzle() {
-        const puzzleString = state.board.map(v => v || 0).join('');
-        const url = `${window.location.origin}${window.location.pathname}#${puzzleString}`;
-        navigator.clipboard.writeText(url);
-        showNotification('Share link copied to clipboard!');
+        try {
+            const puzzleString = state.board.map(v => v || 0).join('');
+            const url = `${window.location.origin}${window.location.pathname}#${puzzleString}`;
+            navigator.clipboard.writeText(url).then(() => {
+                showNotification('Share link copied to clipboard!');
+            }).catch(() => {
+                showNotification('Could not copy — clipboard access denied.');
+            });
+        } catch (e) {
+            showNotification('Could not copy — clipboard not available.');
+        }
     }
 
     function downloadPuzzleImage() {
@@ -1501,27 +1617,27 @@
         const size = 540;
         canvas.width = size;
         canvas.height = size;
-        
+
         // Draw board
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, size, size);
-        
+
         const cellSize = size / 9;
         ctx.font = '24px Inter';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        
+
         for (let i = 0; i < 81; i++) {
             const row = getRow(i);
             const col = getCol(i);
             const x = col * cellSize;
             const y = row * cellSize;
-            
+
             // Grid lines
             ctx.strokeStyle = '#e8e8e5';
             ctx.lineWidth = 1;
             ctx.strokeRect(x, y, cellSize, cellSize);
-            
+
             // Box borders
             if (col % 3 === 2 && col < 8) {
                 ctx.strokeStyle = '#1a1a1a';
@@ -1539,19 +1655,19 @@
                 ctx.lineTo(x + cellSize, y + cellSize);
                 ctx.stroke();
             }
-            
+
             // Numbers
             if (state.board[i] !== 0) {
                 ctx.fillStyle = state.fixed[i] ? '#1a1a1a' : '#2383e2';
                 ctx.fillText(state.board[i], x + cellSize / 2, y + cellSize / 2);
             }
         }
-        
+
         // Outer border
         ctx.strokeStyle = '#1a1a1a';
         ctx.lineWidth = 3;
         ctx.strokeRect(0, 0, size, size);
-        
+
         // Download
         canvas.toBlob(blob => {
             const url = URL.createObjectURL(blob);
@@ -1599,8 +1715,9 @@
 
     function showLesson(lessonId) {
         const lesson = LESSONS[lessonId];
+        if (!lesson) return;
         const content = document.getElementById('lesson-content');
-        
+
         content.innerHTML = `
             <h3>${lesson.title}</h3>
             <p><strong>Description:</strong> ${lesson.description}</p>
@@ -1613,36 +1730,38 @@
     function showArchive() {
         const archive = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'archive') || '[]');
         const list = document.getElementById('archive-list');
-        
+
         if (archive.length === 0) {
             list.innerHTML = '<p>No completed puzzles yet.</p>';
             return;
         }
-        
-        list.innerHTML = archive.map((game, index) => `
+
+        list.innerHTML = archive.map((game, index) => {
+            const timeStr = `${Math.floor(game.time / 60)}:${(game.time % 60).toString().padStart(2, '0')}`;
+            return `
             <div class="archive-item">
                 <div class="archive-info">
                     <div class="archive-date">${new Date(game.date).toLocaleDateString()}</div>
                     <div class="archive-meta">
-                        ${DIFFICULTY[game.difficulty]?.name || game.difficulty} • 
-                        ${Math.floor(game.time / 60)}:${(game.time % 60).toString().padStart(2, '0')} • 
+                        ${DIFFICULTY[game.difficulty]?.name || game.difficulty} •
+                        ${timeStr} •
                         Score: ${game.score}
                     </div>
                 </div>
             </div>
-        `).join('');
+        `}).join('');
     }
 
     // === LEADERBOARD UI ===
     function showLeaderboard(tab = 'daily') {
         const content = document.getElementById('leaderboard-content');
         const board = getLeaderboard(tab);
-        
+
         if (board.length === 0) {
             content.innerHTML = '<p>No entries yet. Be the first!</p>';
             return;
         }
-        
+
         content.innerHTML = board.map((entry, index) => `
             <div class="leaderboard-entry">
                 <span class="rank-badge">#${index + 1}</span>
@@ -1656,7 +1775,7 @@
     function showAchievements() {
         const grid = document.getElementById('achievements-grid');
         const unlocked = JSON.parse(localStorage.getItem(STORAGE_PREFIX + 'achievements') || '{}');
-        
+
         grid.innerHTML = Object.entries(ACHIEVEMENTS).map(([id, achievement]) => `
             <div class="achievement-card ${unlocked[id] ? 'unlocked' : 'locked'}">
                 <div class="achievement-icon">${achievement.icon}</div>
@@ -1666,13 +1785,87 @@
         `).join('');
     }
 
+    // === CUSTOM PUZZLE ===
+    function loadCustomPuzzle() {
+        const input = document.getElementById('puzzle-input');
+        const raw = (input.value || '').replace(/[^0-9.]/g, '').replace(/\./g, '0');
+
+        if (raw.length !== 81) {
+            showNotification('Invalid puzzle: must be exactly 81 characters (0 for empty cells).');
+            return;
+        }
+
+        const puzzle = raw.split('').map(Number);
+
+        // Validate the given clues don't conflict with themselves
+        const testBoard = Array(81).fill(0);
+        for (let i = 0; i < 81; i++) {
+            if (puzzle[i] !== 0) {
+                if (!isValid(testBoard, i, puzzle[i])) {
+                    showNotification('Invalid puzzle: the given clues conflict with each other.');
+                    return;
+                }
+                testBoard[i] = puzzle[i];
+            }
+        }
+
+        // Solve to verify at least one solution exists
+        const solution = solvePuzzle([...puzzle]);
+        const full = solution.every(v => v !== 0);
+        if (!full) {
+            showNotification('Invalid puzzle: no valid solution exists for these clues.');
+            return;
+        }
+
+        state.board = [...puzzle];
+        state.solution = [...solution];
+        state.fixed = puzzle.map(v => v !== 0);
+        state.notes = Array(81).fill(null).map(() => new Set());
+        state.timer = 0;
+        state.mistakes = 0;
+        state.hintsUsed = 0;
+        state.score = 0;
+        state.gameMode = 'custom';
+        state.difficulty = 'custom';
+        state.isPaused = false;
+        state.selectedCell = null;
+        state.notesMode = false;
+        state.gameActive = true;
+        state.editCounts = Array(81).fill(0);
+        state.cellHistory = Array(81).fill(null).map(() => []);
+
+        state.history = [{
+            board: [...state.board],
+            notes: state.notes.map(set => new Set(set)),
+            mistakes: 0,
+            hintsUsed: 0,
+            timer: 0
+        }];
+        state.historyIndex = 0;
+
+        renderBoard();
+        updateStats();
+        updateTimerDisplay();
+        updateGameModeDisplay();
+        updateUndoRedoButtons();
+        saveGame();
+
+        closeAllModals();
+        showNotification('Custom puzzle loaded!');
+        startTimer();
+    }
+
     // === SETTINGS ===
     function loadSettings() {
         const saved = localStorage.getItem(STORAGE_PREFIX + 'settings');
         if (saved) {
-            Object.assign(settings, JSON.parse(saved));
+            try {
+                Object.assign(settings, JSON.parse(saved));
+            } catch (e) {
+                console.error('Error loading settings:', e);
+            }
         }
-        
+
         // Apply settings to UI
         document.getElementById('setting-timer').checked = settings.showTimer;
         document.getElementById('setting-auto-check').checked = settings.autoCheck;
@@ -1683,17 +1876,17 @@
         document.getElementById('setting-auto-notes').checked = settings.autoNotes;
         document.getElementById('setting-hint-penalty').checked = settings.hintPenalty;
         document.getElementById('player-name').value = settings.playerName;
-        
+
         document.querySelectorAll('input[name="mistake-mode"]').forEach(radio => {
             radio.checked = radio.value === settings.mistakeMode;
         });
-        
+
         document.querySelectorAll('input[name="hint-level"]').forEach(radio => {
             radio.checked = radio.value === settings.hintLevel.toString();
         });
-        
+
         setTheme(settings.theme);
-        
+
         // Update sound button
         document.getElementById('sound-toggle').textContent = settings.sound ? '🔊' : '🔇';
     }
@@ -1712,16 +1905,16 @@
         settings.autoNotes = document.getElementById('setting-auto-notes').checked;
         settings.hintPenalty = document.getElementById('setting-hint-penalty').checked;
         settings.playerName = document.getElementById('player-name').value;
-        
+
         const mistakeMode = document.querySelector('input[name="mistake-mode"]:checked');
         if (mistakeMode) settings.mistakeMode = mistakeMode.value;
-        
+
         const hintLevel = document.querySelector('input[name="hint-level"]:checked');
-        if (hintLevel) settings.hintLevel = parseInt(hintLevel.value);
-        
+        if (hintLevel) settings.hintLevel = parseInt(hintLevel.value, 10);
+
         saveSettings();
         updateTimerDisplay();
-        
+
         // Update sound button
         document.getElementById('sound-toggle').textContent = settings.sound ? '🔊' : '🔇';
     }
@@ -1743,18 +1936,19 @@
         document.getElementById('sidebar-toggle').addEventListener('click', () => {
             document.getElementById('sidebar').classList.toggle('collapsed');
         });
-        
+
         // Nav items
         document.querySelectorAll('.nav-item').forEach(item => {
             item.addEventListener('click', () => {
                 const action = item.dataset.action;
-                
+
                 switch (action) {
                     case 'new-game':
                         document.getElementById('new-game-modal').classList.add('active');
                         break;
                     case 'continue':
                         if (loadGame()) {
+                            state.gameActive = true;
                             startTimer();
                             showNotification('Game loaded!');
                         } else {
@@ -1789,14 +1983,14 @@
                 }
             });
         });
-        
+
         // Modal close buttons
         document.querySelectorAll('.modal-close').forEach(btn => {
             btn.addEventListener('click', () => {
                 btn.closest('.modal').classList.remove('active');
             });
         });
-        
+
         // Close modals on background click
         document.querySelectorAll('.modal').forEach(modal => {
             modal.addEventListener('click', (e) => {
@@ -1805,7 +1999,7 @@
                 }
             });
         });
-        
+
         // Toolbar buttons
         document.getElementById('undo-btn').addEventListener('click', undo);
         document.getElementById('redo-btn').addEventListener('click', redo);
@@ -1823,29 +2017,29 @@
             saveSettings();
         });
         document.getElementById('focus-mode-btn').addEventListener('click', toggleFocusMode);
-        
+
         // Number pad
         document.querySelectorAll('.num-btn').forEach(btn => {
             btn.addEventListener('click', () => {
-                const num = parseInt(btn.dataset.num);
+                const num = parseInt(btn.dataset.num, 10);
                 setCellValue(num);
             });
         });
-        
+
         document.getElementById('notes-toggle').addEventListener('click', toggleNotesMode);
         document.getElementById('erase-btn').addEventListener('click', eraseCell);
         document.getElementById('hint-btn').addEventListener('click', showHint);
-        
+
         // New game modal
         let selectedDifficulty = 'medium';
         let selectedMode = 'classic';
-        
+
         document.querySelectorAll('.difficulty-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 document.querySelectorAll('.difficulty-btn').forEach(b => b.classList.remove('selected'));
                 btn.classList.add('selected');
                 selectedDifficulty = btn.dataset.difficulty;
-                
+
                 if (selectedDifficulty === 'custom') {
                     document.getElementById('custom-clues-container').style.display = 'block';
                 } else {
@@ -1853,32 +2047,32 @@
                 }
             });
         });
-        
+
         document.getElementById('clue-count').addEventListener('input', (e) => {
+            state.customClues = parseInt(e.target.value, 10);
             document.getElementById('clue-count-value').textContent = e.target.value;
         });
-        
+
         document.querySelectorAll('.mode-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('selected'));
                 btn.classList.add('selected');
                 selectedMode = btn.dataset.mode;
-                
-                // Start game immediately
-                startNewGame(selectedDifficulty, selectedMode);
-                startTimer();
+
+                // Start game immediately with chosen difficulty
+                const clues = selectedDifficulty === 'custom' ? state.customClues : null;
+                startNewGame(selectedDifficulty, selectedMode, clues);
             });
         });
-        
+
         // Daily challenge
         document.getElementById('start-daily-challenge').addEventListener('click', () => {
             startNewGame('medium', 'daily');
-            startTimer();
         });
-        
+
         // Settings
         document.getElementById('settings-modal').addEventListener('change', applySettings);
-        
+
         document.getElementById('clear-leaderboard').addEventListener('click', () => {
             if (confirm('Clear all leaderboard data?')) {
                 localStorage.removeItem(STORAGE_PREFIX + 'leaderboard_daily');
@@ -1886,7 +2080,7 @@
                 showNotification('Leaderboard cleared!');
             }
         });
-        
+
         document.getElementById('clear-all-data').addEventListener('click', () => {
             if (confirm('Clear ALL game data? This cannot be undone!')) {
                 Object.keys(localStorage).forEach(key => {
@@ -1897,14 +2091,14 @@
                 location.reload();
             }
         });
-        
+
         // Themes
         document.querySelectorAll('.theme-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 setTheme(btn.dataset.theme);
             });
         });
-        
+
         // Leaderboard tabs
         document.querySelectorAll('.tab-btn').forEach(btn => {
             btn.addEventListener('click', () => {
@@ -1913,61 +2107,126 @@
                 showLeaderboard(btn.dataset.tab);
             });
         });
-        
+
         // Learn
         document.querySelectorAll('.lesson-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 showLesson(btn.dataset.lesson);
             });
         });
-        
+
         // Completion modal
         document.getElementById('puzzle-rating').addEventListener('click', (e) => {
             if (e.target.classList.contains('star')) {
-                const rating = parseInt(e.target.dataset.rating);
+                const rating = parseInt(e.target.dataset.rating, 10);
                 document.querySelectorAll('.star').forEach((star, i) => {
                     star.classList.toggle('filled', i < rating);
                     star.textContent = i < rating ? '★' : '☆';
                 });
             }
         });
-        
+
         document.getElementById('share-puzzle').addEventListener('click', sharePuzzle);
         document.getElementById('new-game-completion').addEventListener('click', () => {
             document.getElementById('completion-modal').classList.remove('active');
             document.getElementById('new-game-modal').classList.add('active');
         });
-        
+
+        // Game over modal
+        document.getElementById('gameover-new-game').addEventListener('click', () => {
+            document.getElementById('gameover-modal').classList.remove('active');
+            document.getElementById('new-game-modal').classList.add('active');
+        });
+
+        // Custom puzzle
+        document.getElementById('load-custom-puzzle').addEventListener('click', loadCustomPuzzle);
+
         // Keyboard
         document.addEventListener('keydown', handleKeyPress);
+
+        // Resume audio context on first user interaction (browser autoplay policy)
+        function unlockAudio() {
+            getAudioContext();
+            document.removeEventListener('click', unlockAudio);
+            document.removeEventListener('keydown', unlockAudio);
+        }
+        document.addEventListener('click', unlockAudio);
+        document.addEventListener('keydown', unlockAudio);
     }
 
     // === INITIALIZATION ===
     function init() {
         loadSettings();
         initEventListeners();
-        
+
         // Try to load saved game
         if (!loadGame()) {
-            // Start a new game
+            // Start a new game (timer is auto-started inside startNewGame)
             startNewGame('medium', 'classic');
+        } else {
+            // Resumed a saved game — start the timer
+            state.gameActive = true;
+            startTimer();
         }
-        
+
         // Update daily countdown every second
         setInterval(updateDailyCountdown, 1000);
-        
+
         // Check for URL hash (shared puzzle)
         if (window.location.hash) {
             const puzzleString = window.location.hash.substring(1);
-            if (puzzleString.length === 81 && /^[0-9]+$/.test(puzzleString)) {
-                // Load custom puzzle from URL
-                const puzzle = puzzleString.split('').map(Number);
-                state.board = [...puzzle];
-                state.fixed = puzzle.map(v => v !== 0);
-                state.solution = solvePuzzle([...puzzle]);
-                state.notes = Array(81).fill(null).map(() => new Set());
-                renderBoard();
-                updateStats();
+            if (puzzleString.length === 81 && /^[0-9.]+$/.test(puzzleString)) {
+                const puzzle = puzzleString.split('').map(ch => ch === '.' ? 0 : Number(ch));
+
+                // Validate clues
+                const testBoard = Array(81).fill(0);
+                let valid = true;
+                for (let i = 0; i < 81; i++) {
+                    if (puzzle[i] !== 0) {
+                        if (!isValid(testBoard, i, puzzle[i])) {
+                            valid = false;
+                            break;
+                        }
+                        testBoard[i] = puzzle[i];
+                    }
+                }
+
+                if (valid) {
+                    // Solve to find the solution
+                    state.board = [...puzzle];
+                    state.fixed = puzzle.map(v => v !== 0);
+                    state.solution = solvePuzzle([...puzzle]);
+                    state.notes = Array(81).fill(null).map(() => new Set());
+                    state.timer = 0;
+                    state.mistakes = 0;
+                    state.hintsUsed = 0;
+                    state.score = 0;
+                    state.gameMode = 'custom';
+                    state.difficulty = 'custom';
+                    state.gameActive = true;
+                    state.editCounts = Array(81).fill(0);
+                    state.cellHistory = Array(81).fill(null).map(() => []);
+
+                    state.history = [{
+                        board: [...state.board],
+                        notes: state.notes.map(set => new Set(set)),
+                        mistakes: 0,
+                        hintsUsed: 0,
+                        timer: 0
+                    }];
+                    state.historyIndex = 0;
+
+                    renderBoard();
+                    updateStats();
+                    updateTimerDisplay();
+                    updateGameModeDisplay();
+                    updateUndoRedoButtons();
+                    saveGame();
+                    startTimer();
+                    showNotification('Shared puzzle loaded!');
+                } else {
+                    showNotification('Shared puzzle is invalid — starting a new game.');
+                }
             }
         }
     }

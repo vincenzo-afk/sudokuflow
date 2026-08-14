@@ -530,6 +530,22 @@
         </div>
     </div>
 
+    <!-- Game Over Modal -->
+    <div id="gameover-modal" class="modal">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h2>💥 Game Over</h2>
+                <button class="modal-close">&times;</button>
+            </div>
+            <div class="modal-body completion-body">
+                <p id="gameover-message">You made 3 mistakes in Hardcore mode.</p>
+                <div class="completion-actions">
+                    <button id="gameover-new-game" class="primary-btn">New Game</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Pause Overlay -->
     <div id="pause-overlay" class="pause-overlay" style="display: none;">
         <div class="pause-content">
@@ -539,6 +555,6 @@
         </div>
     </div>
 
-    <script src="script.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>
